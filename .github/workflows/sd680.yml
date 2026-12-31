@@ -1,0 +1,67 @@
+name: SD680 APK
+on:
+  push:
+    branches: [sd680]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 29.0.14206865
+      VERSION_NAME: "0.7.1-sd680"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - name: Toolchains
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+          [ -f "$ANDROID_HOME/platforms/android-36/android.jar" ] || yes | "$SDKMANAGER" "platforms;android-36" >/dev/null
+          command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
+      - name: Unchanged parts from the official 0.7.1 APK
+        run: |
+          curl -fsSL -o official.apk https://github.com/tiann/iDroid/releases/download/v0.7.1/iDroid-v0.7.1.apk
+          unzip -q official.apk 'assets/*' 'lib/*' -d x
+          A=x/assets; L=x/lib/arm64-v8a
+          mkdir -p build/camera build/guest-audio build/guest-audio-mac build/guest-installer/clip build/guest-dns \
+            build/gpu/host/bin build/gpu/host/lib build/gpu/driver build/gpu/bundle build/gpu/bundle-watch build/gpu/bundle-mac
+          cp $L/libgpuhost.so build/gpu/host/bin/gpu-host
+          cp $L/libreims_vgpu_compile.so build/gpu/host/bin/reims-vgpu-compile
+          cp $L/libreims_vgpu.so build/gpu/host/lib/
+          for f in file_redirect_hook gsl_alloc_hook hook_impl idroid_vulkan main_hook vulkan_freedreno; do
+            cp $L/lib$f.so build/gpu/driver/
+          done
+          cp $A/NOTICES.txt build/gpu/driver/LICENSES.txt
+          cp -R $A/gpu/reims-graphics.bundle build/gpu/bundle/
+          cp -R $A/gpu-watch/reims-graphics.bundle build/gpu/bundle-watch/
+          cp -R $A/gpu-mac/reims-graphics.bundle build/gpu/bundle-mac/
+          cp $A/camera/ISP.mediacapture build/camera/
+          cp -R $A/audio/iDroidAudio.driver build/guest-audio/
+          cp -R $A/audio-mac/iDroidAudio.driver build/guest-audio-mac/
+          cp $A/daemons/idroid-installd build/guest-installer/
+          cp $A/daemons/idroid-dns build/guest-dns/
+          cp $A/daemons-mac/idroid-dns build/guest-dns/idroid-dns-mac
+          cp -R $A/clip/Payload build/guest-installer/clip/
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE" || { echo "::error::secret ANDROID_KEYSTORE is missing"; exit 1; }
+          echo "$KEYSTORE" | base64 --decode > build/debug.keystore
+      - name: Build
+        run: |
+          scripts/build.sh
+          scripts/build-apk.sh | tee build/apk.log
+          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-sd680
+          path: build/apk/idroid.apk
+          if-no-files-found: error
