@@ -48,6 +48,7 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
+  VERSION_NAME: "0.14.1-lse"
   XCODE_VERSION: "27.2"
 
 jobs:
