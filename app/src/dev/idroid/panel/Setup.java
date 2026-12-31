@@ -50,7 +50,7 @@ final class Setup {
     }
 
     /** The processor's features ikernel needs (README): LSE atomics. */
-    private static final String[] CPU_REQUIRED = {"atomics"};
+    private static final String[] CPU_REQUIRED = {};  // experiment: LSE is emulated
     /** Those it can do without: rewritten in the shared cache, the rest done in software. */
     private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg", "sha3"};
 

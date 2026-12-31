@@ -19,6 +19,7 @@
 #include <new>
 
 #include "loader.h"
+#include "lse.h"
 #include "lock.h"
 #include "log.h"
 #include "pacga.h"
@@ -31,6 +32,7 @@ namespace idroid::isa_compat {
 namespace {
 
 bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_rcpc2, g_sha3, g_sha512, g_dit, g_sb, g_frintts;
+bool g_lse;
 std::atomic<bool> g_cntpct{false};
 bool g_pacga_stubs = true;
 bool g_soft_pacga = false;
@@ -399,6 +401,8 @@ bool pacga_stubs() { return (g_generic_pac || g_soft_pacga) && g_pacga_stubs; }
 void init() {
   const unsigned long hwcap = getauxval(AT_HWCAP);
   g_jscvt = !(hwcap & HWCAP_JSCVT);
+  g_lse = !(hwcap & HWCAP_ATOMICS);
+  if (g_lse) ILOG(kLoad, "experimental software LSE atomics");
   g_address_pac = !(hwcap & HWCAP_PACA);
   g_generic_pac = !(hwcap & HWCAP_PACG);
   g_rcpc = !(hwcap & HWCAP_LRCPC);
@@ -476,6 +480,10 @@ bool emulate(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
   uint32_t insn;
   if (!trap::copy_in(&insn, m.pc, sizeof insn)) return false;
+  if (g_lse && lse::emulate(insn, m.regs, m.sp, [](uint64_t a, unsigned n) { return vm::range_in_guest(a, n); })) {
+    m.pc += 4;
+    return true;
+  }
   // Before the feature flags: a host that has all of JSCVT, PAuth and RCpc still traps these.
   const uint32_t op = insn & 0xffffffe0u;
   if (op == 0xd53be020u) {  // mrs xN, CNTPCT_EL0
