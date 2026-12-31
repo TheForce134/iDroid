@@ -24,7 +24,9 @@
 #include "darwin.h"
 #include "gpu.h"
 #include "log.h"
+#include "hot_learn.h"
 #include "lse_tramp.h"
+#include "proc.h"
 #include "fp16_tramp.h"
 #include "macho.h"
 #include "path.h"
@@ -693,6 +695,28 @@ void patch_shared_cache_qc_loop(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 void patch_shared_cache_qc_loops2(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 #endif
 
+// The sites this phone has trapped at before (hot_learn.h): LSE and FP16 alike.
+void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word_patches, const char* dir) {
+  const bool no_lse = !(getauxval(AT_HWCAP) & HWCAP_ATOMICS), no_fp16 = !(getauxval(AT_HWCAP) & HWCAP_FPHP);
+  if (!no_lse && !no_fp16) return;
+  const auto recs = hot_learn::load(dir, proc::self_pid() == 1);
+  std::vector<HotSite> lse, fp16;
+  uint32_t words[64];
+  for (const auto& r : recs) {
+    bool patched = false;  // a site a built-in table already took
+    for (const auto& p : word_patches) patched = patched || p.first == r.pc;
+    if (patched) continue;
+    if (no_lse && lse_tramp::emit(r.insn, r.pc, r.pc, words)) {
+      if (r.pc >= g_lse_lo && r.pc < g_lse_hi) lse.push_back({r.pc, r.insn});
+    } else if (no_fp16) {
+      fp16.push_back({r.pc, r.insn});
+    }
+  }
+  if (!lse.empty()) patch_hot_sites(word_patches, lse.data(), lse.size(), lse_tramp::emit, lse_tramp::kMaxWords, "learned lse");
+  if (!fp16.empty())
+    patch_hot_sites(word_patches, fp16.data(), fp16.size(), fp16_tramp::emit, fp16_tramp::kMaxWords, "learned fp16");
+}
+
 // Rewrites `mrs xN, tpidr_el0` -> `mov xN, xzr` (so TPIDR_EL0 can hold ThreadHost* in
 // guest mode) and redirects `svc #0x80` in libsystem_kernel.dylib and in-cache dyld to
 // userspace trampolines, bypassing seccomp/SIGSYS on >99% of guest traps.
@@ -785,6 +809,7 @@ void patch_shared_cache_fast_svc(const char* host_dir) {
   patch_shared_cache_qc_loop(word_patches);
   patch_shared_cache_qc_loops2(word_patches);
   patch_shared_cache_hot_fp16(word_patches);
+  patch_shared_cache_learned(word_patches, host_dir);
   patch_pages_words(word_patches, host_dir);
   ILOG(kLoad, "fast-svc: patched %zu svc + %zu tpidr_el0 sites in shared cache", total_svc, total_tpidr);
 }

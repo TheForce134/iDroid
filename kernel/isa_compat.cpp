@@ -22,6 +22,8 @@
 #include "plain_forms.h"
 #include "vm.h"
 
+#include "hot_learn.h"
+
 namespace idroid::isa_compat {
 namespace {
 
@@ -521,6 +523,7 @@ void report_hot(uint64_t now) {
 }
 
 void count(uint64_t* counter, uint64_t pc, uint32_t insn) {
+  if (counter == &g_count_lse || counter == &g_count_fp16) hot_learn::note(pc, insn);
   __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED);
   hot(pc, counter == &g_count_lse ? 0 : counter == &g_count_rcpc2 ? 1 : counter == &g_count_fp16 ? 2 : 3, insn);
   const uint64_t now = coarse_ns();
