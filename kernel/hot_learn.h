@@ -51,8 +51,8 @@ inline void read_into(const char* path, std::vector<Rec>& out) {
 // restart loop: the shortcuts are then switched off for good (.idroid-hot-off).
 inline void guard(const char* dir) {
   char path[1024], off[1024];
-  snprintf(path, sizeof path, "%s/.idroid-hot-guard", dir);
-  snprintf(off, sizeof off, "%s/.idroid-hot-off", dir);
+  snprintf(path, sizeof path, "%s/.idroid-hot-guard2", dir);
+  snprintf(off, sizeof off, "%s/.idroid-hot-off2", dir);
   int64_t last[2] = {0, 0};  // when, and how many in a row
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd >= 0) {
@@ -67,9 +67,24 @@ inline void guard(const char* dir) {
     close(fd);
   }
   if (next[1] >= 3) {
+    // First give up the FP16 shortcuts alone, and count again; if it still loops, all of them.
+    char nofp[1024];
+    snprintf(nofp, sizeof nofp, "%s/.idroid-hot-nofp16", dir);
+    if (access(nofp, F_OK) != 0) {
+      unlink(path);
+      fd = open(nofp, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+      if (fd >= 0) close(fd);
+      return;
+    }
     fd = open(off, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     if (fd >= 0) close(fd);
   }
+}
+
+inline bool fp16_allowed(const char* dir) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/.idroid-hot-nofp16", dir);
+  return dir && access(path, F_OK) != 0;
 }
 
 // The sites to patch in this process, in address order; also turns recording on.
@@ -82,7 +97,7 @@ inline std::vector<Rec> load(const char* dir, bool fold) {
     struct stat st;
     if (stat(now, &st) == 0 && st.st_size > 0) guard(dir);  // only when there are sites to apply
   }
-  snprintf(now, sizeof now, "%s/.idroid-hot-off", dir);
+  snprintf(now, sizeof now, "%s/.idroid-hot-off2", dir);
   if (access(now, F_OK) == 0) return v;
   snprintf(now, sizeof now, "%s/.idroid-hot", dir);
   snprintf(g_new_path, sizeof g_new_path, "%s/.idroid-hot-new", dir);

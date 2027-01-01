@@ -695,11 +695,12 @@ void patch_shared_cache_qc_loop(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 void patch_shared_cache_qc_loops2(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 #endif
 
-// The sites this phone has trapped at before (hot_learn.h). Only LSE, and only in the
-// runtime libraries below: patching every learned site, FP16 included, made iOS restart.
+// The sites this phone has trapped at before (hot_learn.h): LSE in the runtime libraries
+// below only, and FP16 wherever it is unless the restart guard has switched that off.
 void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word_patches, const char* dir,
                                 uint64_t base, const uint32_t* images) {
-  if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) return;
+  const bool lse_missing = !(getauxval(AT_HWCAP) & HWCAP_ATOMICS), fp16_missing = !(getauxval(AT_HWCAP) & HWCAP_FPHP);
+  if (!lse_missing && !fp16_missing) return;
   std::vector<std::pair<uint64_t, bool>> starts;  // every image's address, and whether it is allowed
   for (uint32_t idx = 0; idx < images[1]; ++idx) {
     struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
@@ -713,17 +714,26 @@ void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word
     starts.emplace_back(info.address, ok);
   }
   std::sort(starts.begin(), starts.end());
-  std::vector<HotSite> lse;
+  std::vector<HotSite> lse, fp16;
   uint32_t words[64];
-  for (const auto& r : hot_learn::load(dir, proc::self_pid() == 1)) {
-    if (r.pc < g_lse_lo || r.pc >= g_lse_hi) continue;
-    auto next = std::upper_bound(starts.begin(), starts.end(), std::make_pair(r.pc, true));
-    if (next == starts.begin() || next == starts.end() || !(next - 1)->second) continue;
+  const auto recs = hot_learn::load(dir, proc::self_pid() == 1);
+  const bool do_fp16 = fp16_missing && hot_learn::fp16_allowed(dir);
+  for (const auto& r : recs) {
     bool patched = false;  // a site a built-in table already took
     for (const auto& p : word_patches) patched = patched || p.first == r.pc;
-    if (!patched && lse_tramp::emit(r.insn, r.pc, r.pc, words)) lse.push_back({r.pc, r.insn});
+    if (patched) continue;
+    if (!lse_tramp::emit(r.insn, r.pc, r.pc, words)) {
+      if (do_fp16) fp16.push_back({r.pc, r.insn});
+      continue;
+    }
+    if (!lse_missing || r.pc < g_lse_lo || r.pc >= g_lse_hi) continue;
+    auto next = std::upper_bound(starts.begin(), starts.end(), std::make_pair(r.pc, true));
+    if (next == starts.begin() || next == starts.end() || !(next - 1)->second) continue;
+    lse.push_back({r.pc, r.insn});
   }
   if (!lse.empty()) patch_hot_sites(word_patches, lse.data(), lse.size(), lse_tramp::emit, lse_tramp::kMaxWords, "learned lse");
+  if (!fp16.empty())
+    patch_hot_sites(word_patches, fp16.data(), fp16.size(), fp16_tramp::emit, fp16_tramp::kMaxWords, "learned fp16");
 }
 
 // Rewrites `mrs xN, tpidr_el0` -> `mov xN, xzr` (so TPIDR_EL0 can hold ThreadHost* in
