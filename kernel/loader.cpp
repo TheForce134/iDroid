@@ -695,8 +695,9 @@ void patch_shared_cache_qc_loop(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 void patch_shared_cache_qc_loops2(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 #endif
 
-// The sites this phone has trapped at before (hot_learn.h): LSE in the runtime libraries
-// below only, and FP16 wherever it is unless the restart guard has switched that off.
+// The sites this phone has trapped at before (hot_learn.h): FP16 and LSE wherever they are,
+// except LSE in the code that checks itself or starts processes. If the restart guard trips,
+// LSE goes back to the core runtime libraries alone.
 void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word_patches, const char* dir,
                                 uint64_t base, const uint32_t* images) {
   const bool lse_missing = !(getauxval(AT_HWCAP) & HWCAP_ATOMICS), fp16_missing = !(getauxval(AT_HWCAP) & HWCAP_FPHP);
@@ -713,11 +714,23 @@ void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word
                     strcmp(name, "/usr/lib/swift/libswiftCore.dylib") == 0;
     starts.emplace_back(info.address, ok);
   }
+  const bool wide = hot_learn::wide_allowed(dir);
+  if (wide) {
+    for (uint32_t idx = 0; idx < images[1]; ++idx) {
+      struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
+      memcpy(&info, reinterpret_cast<const void*>(base + images[0] + idx * sizeof info), sizeof info);
+      const char* name = reinterpret_cast<const char*>(base + info.path_offset);
+      const bool keep_out = strstr(name, "corecrypto") || strcmp(name, "/usr/lib/dyld") == 0 ||
+                            strcmp(name, "/usr/lib/system/libsystem_kernel.dylib") == 0;
+      for (auto& st : starts)
+        if (st.first == info.address) st.second = !keep_out;
+    }
+  }
   std::sort(starts.begin(), starts.end());
   std::vector<HotSite> lse, fp16;
   uint32_t words[64];
   const auto recs = hot_learn::load(dir, proc::self_pid() == 1);
-  const bool do_fp16 = fp16_missing && hot_learn::fp16_allowed(dir);
+  const bool do_fp16 = fp16_missing;
   for (const auto& r : recs) {
     bool patched = false;  // a site a built-in table already took
     for (const auto& p : word_patches) patched = patched || p.first == r.pc;
