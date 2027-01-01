@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid <idroid@localhost>
+Date: Fri, 1 Jan 2027 08:39:19 +0000
+Subject: [PATCH] storageBuffer16BitAccess leaves the floor: Adreno 6xx under
+ Turnip
+
+---
+ crates/metal2vulkan-runtime/src/floor.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index 6dbbd991254e4986d92baa9cc4dbea477d4bc9e4..e5f052b2d9e8264b509616036144ef28b7eb03b8 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -648,7 +648,6 @@ pub(crate) const REQUIRED: &[Feature] = &[
+     // out (plain arrays and scalars), which needs no feature.
+     feature!(core.shader_int16 => ShaderInt16),
+     feature!(vulkan12.shader_int8 => ShaderInt8),
+-    feature!(vulkan11.storage_buffer16_bit_access => StorageBuffer16BitAccess),
+     feature!(vulkan12.scalar_block_layout => ScalarBlockLayout),
+     feature!(vulkan12.uniform_buffer_standard_layout => UniformBufferStandardLayout),
+     feature!(vulkan12.vulkan_memory_model => VulkanMemoryModel),
+@@ -795,6 +794,8 @@ pub(crate) const OPTIONAL: &[Feature] = &[
+     // reported; elsewhere the translator lowers 8-bit buffer accesses to 32-bit word loads and
+     // masked atomic stores (Adreno 6xx under Turnip).
+     feature!(vulkan12.storage_buffer8_bit_access => StorageBuffer8BitAccess),
++    // The same for 16-bit values: without it the translator works through 32-bit words.
++    feature!(vulkan11.storage_buffer16_bit_access => StorageBuffer16BitAccess),
+ ];
+ 
+ /// The feature device creation enables where the device reports it, for a render pipeline's logic

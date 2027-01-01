@@ -5,7 +5,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       NDK_VERSION: 29.0.14206865
       VERSION_NAME: "0.7.1-sd680"
@@ -49,6 +49,13 @@ jobs:
           cp $A/daemons/idroid-dns build/guest-dns/
           cp $A/daemons-mac/idroid-dns build/guest-dns/idroid-dns-mac
           cp -R $A/clip/Payload build/guest-installer/clip/
+      - name: Graphics library with the Adreno 610 fix
+        run: |
+          scripts/gpu-sources.sh reims-vgpu metal2vulkan
+          (cd work/src/reims-vgpu && rustup show active-toolchain && rustup target add aarch64-linux-android)
+          scripts/build-gpu.sh lib
+          cp build/gpu/dist/lib/libreims_vgpu.so build/gpu/host/lib/
+          cp build/gpu/dist/bin/reims-vgpu-compile build/gpu/host/bin/
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
