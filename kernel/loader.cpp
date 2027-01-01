@@ -695,26 +695,35 @@ void patch_shared_cache_qc_loop(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 void patch_shared_cache_qc_loops2(std::vector<std::pair<uint64_t, uint32_t>>&) {}
 #endif
 
-// The sites this phone has trapped at before (hot_learn.h): LSE and FP16 alike.
-void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word_patches, const char* dir) {
-  const bool no_lse = !(getauxval(AT_HWCAP) & HWCAP_ATOMICS), no_fp16 = !(getauxval(AT_HWCAP) & HWCAP_FPHP);
-  if (!no_lse && !no_fp16) return;
-  const auto recs = hot_learn::load(dir, proc::self_pid() == 1);
-  std::vector<HotSite> lse, fp16;
+// The sites this phone has trapped at before (hot_learn.h). Only LSE, and only in the
+// runtime libraries below: patching every learned site, FP16 included, made iOS restart.
+void patch_shared_cache_learned(std::vector<std::pair<uint64_t, uint32_t>>& word_patches, const char* dir,
+                                uint64_t base, const uint32_t* images) {
+  if (getauxval(AT_HWCAP) & HWCAP_ATOMICS) return;
+  std::vector<std::pair<uint64_t, bool>> starts;  // every image's address, and whether it is allowed
+  for (uint32_t idx = 0; idx < images[1]; ++idx) {
+    struct { uint64_t address, mod_time, inode; uint32_t path_offset, pad; } info;
+    memcpy(&info, reinterpret_cast<const void*>(base + images[0] + idx * sizeof info), sizeof info);
+    const char* name = reinterpret_cast<const char*>(base + info.path_offset);
+    const bool ok = strcmp(name, "/usr/lib/libobjc.A.dylib") == 0 ||
+                    strcmp(name, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation") == 0 ||
+                    strcmp(name, "/usr/lib/system/libdispatch.dylib") == 0 ||
+                    strcmp(name, "/usr/lib/system/libsystem_malloc.dylib") == 0 ||
+                    strcmp(name, "/usr/lib/swift/libswiftCore.dylib") == 0;
+    starts.emplace_back(info.address, ok);
+  }
+  std::sort(starts.begin(), starts.end());
+  std::vector<HotSite> lse;
   uint32_t words[64];
-  for (const auto& r : recs) {
+  for (const auto& r : hot_learn::load(dir, proc::self_pid() == 1)) {
+    if (r.pc < g_lse_lo || r.pc >= g_lse_hi) continue;
+    auto next = std::upper_bound(starts.begin(), starts.end(), std::make_pair(r.pc, true));
+    if (next == starts.begin() || next == starts.end() || !(next - 1)->second) continue;
     bool patched = false;  // a site a built-in table already took
     for (const auto& p : word_patches) patched = patched || p.first == r.pc;
-    if (patched) continue;
-    if (no_lse && lse_tramp::emit(r.insn, r.pc, r.pc, words)) {
-      if (r.pc >= g_lse_lo && r.pc < g_lse_hi) lse.push_back({r.pc, r.insn});
-    } else if (no_fp16) {
-      fp16.push_back({r.pc, r.insn});
-    }
+    if (!patched && lse_tramp::emit(r.insn, r.pc, r.pc, words)) lse.push_back({r.pc, r.insn});
   }
   if (!lse.empty()) patch_hot_sites(word_patches, lse.data(), lse.size(), lse_tramp::emit, lse_tramp::kMaxWords, "learned lse");
-  if (!fp16.empty())
-    patch_hot_sites(word_patches, fp16.data(), fp16.size(), fp16_tramp::emit, fp16_tramp::kMaxWords, "learned fp16");
 }
 
 // Rewrites `mrs xN, tpidr_el0` -> `mov xN, xzr` (so TPIDR_EL0 can hold ThreadHost* in
@@ -809,7 +818,7 @@ void patch_shared_cache_fast_svc(const char* host_dir) {
   patch_shared_cache_qc_loop(word_patches);
   patch_shared_cache_qc_loops2(word_patches);
   patch_shared_cache_hot_fp16(word_patches);
-  patch_shared_cache_learned(word_patches, host_dir);
+  patch_shared_cache_learned(word_patches, host_dir, base, images);
   patch_pages_words(word_patches, host_dir);
   ILOG(kLoad, "fast-svc: patched %zu svc + %zu tpidr_el0 sites in shared cache", total_svc, total_tpidr);
 }
